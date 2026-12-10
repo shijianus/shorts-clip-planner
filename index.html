@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorts Clip Planner</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 0 16px 48px; line-height: 1.5; max-width: 760px; margin-left: auto; margin-right: auto; }
+  header { padding: 24px 0 8px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  p.sub { color: #666; margin: 0 0 16px; }
+  section { border: 1px solid #ccc; border-radius: 12px; padding: 16px; margin: 16px 0; }
+  h2 { font-size: 1.1rem; margin: 0 0 12px; }
+  label { display: block; font-size: 0.9rem; font-weight: 600; margin: 10px 0 4px; }
+  input[type="text"] { width: 100%; padding: 10px; font-size: 1rem; border: 1px solid #999; border-radius: 8px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 140px; }
+  button { padding: 10px 14px; font-size: 1rem; border-radius: 8px; border: 1px solid #555; background: #111; color: #fff; cursor: pointer; margin: 8px 8px 0 0; }
+  button.secondary { background: transparent; color: inherit; }
+  button.danger { background: #a00; border-color: #a00; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .msg { margin-top: 10px; font-weight: 600; }
+  .msg.error { color: #b00; }
+  .msg.ok { color: #0a6a2a; }
+  .msg.warn { color: #8a5a00; }
+  ul.clips { list-style: none; padding: 0; margin: 0; }
+  ul.clips li { border: 1px solid #bbb; border-radius: 10px; padding: 12px; margin: 10px 0; }
+  .clip-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-weight: 700; }
+  .badge { display: inline-block; font-size: 0.8rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #f5c518; color: #111; margin-left: 6px; }
+  .clip-meta { color: #555; font-size: 0.95rem; }
+  .clip-actions button { padding: 6px 10px; font-size: 0.9rem; margin-top: 8px; }
+  textarea { width: 100%; min-height: 140px; padding: 10px; font-family: ui-monospace, monospace; font-size: 0.9rem; border: 1px solid #999; border-radius: 8px; }
+  .summary { font-weight: 600; }
+  footer { color: #666; font-size: 0.9rem; }
+  @media (max-width: 480px) { h1 { font-size: 1.35rem; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Shorts Clip Planner</h1>
+  <p class="sub">Plan highlight clips from one long video, ready to cut as Shorts. Everything is stored in your browser only — no account, no upload, no backend.</p>
+</header>
+
+<section aria-label="Long video">
+  <h2>1. Long video</h2>
+  <label for="videoTitle">Video title</label>
+  <input id="videoTitle" type="text" placeholder="e.g. My long video" autocomplete="off">
+  <div class="row">
+    <div>
+      <label for="videoDuration">Total duration (mm:ss)</label>
+      <input id="videoDuration" type="text" placeholder="e.g. 24:30" autocomplete="off">
+    </div>
+  </div>
+  <p class="msg" id="videoMsg" role="status"></p>
+</section>
+
+<section aria-label="Add a clip">
+  <h2>2. Add a highlight clip</h2>
+  <p>Shorts clips should be 60 seconds or shorter. Longer clips are allowed here but are flagged with a warning.</p>
+  <label for="clipTitle">Clip title</label>
+  <input id="clipTitle" type="text" placeholder="e.g. The best moment" autocomplete="off">
+  <div class="row">
+    <div>
+      <label for="clipStart">Start (mm:ss)</label>
+      <input id="clipStart" type="text" placeholder="e.g. 03:12" autocomplete="off">
+    </div>
+    <div>
+      <label for="clipEnd">End (mm:ss)</label>
+      <input id="clipEnd" type="text" placeholder="e.g. 03:58" autocomplete="off">
+    </div>
+  </div>
+  <button id="addClipBtn" type="button">Add clip</button>
+  <button id="cancelEditBtn" type="button" class="secondary" hidden>Cancel edit</button>
+  <p class="msg" id="clipMsg" role="status"></p>
+</section>
+
+<section aria-label="Clip list">
+  <h2>3. Clip list</h2>
+  <p class="summary" id="summary">No clips yet.</p>
+  <ul class="clips" id="clipList"></ul>
+  <button id="clearBtn" type="button" class="danger">Clear all clips</button>
+</section>
+
+<section aria-label="Export">
+  <h2>4. Export</h2>
+  <button id="copyTextBtn" type="button">Copy as plain text</button>
+  <button id="copyCsvBtn" type="button">Copy as CSV</button>
+  <button id="downloadCsvBtn" type="button">Download CSV</button>
+  <p class="msg" id="exportMsg" role="status"></p>
+  <label for="exportOut">Preview</label>
+  <textarea id="exportOut" readonly placeholder="Your clip list will appear here after you add clips."></textarea>
+</section>
+
+<footer>
+  <p>Tip: open this file in any browser. Your video and clips are saved in this browser's local storage and survive a refresh.</p>
+</footer>
+
+<script>
+"use strict";
+// ---- time helpers (pure, testable) ----
+function parseTime(str) {
+  if (typeof str !== "string") return null;
+  var s = str.trim();
+  if (s === "") return null;
+  // Plain seconds, e.g. "90"
+  if (/^\d+$/.test(s)) return parseInt(s, 10);
+  var parts = s.split(":");
+  if (parts.length < 2 || parts.length > 3) return null;
+  for (var i = 0; i < parts.length; i++) {
+    if (!/^\d+$/.test(parts[i])) return null;
+  }
+  var nums = parts.map(function (p) { return parseInt(p, 10); });
+  if (nums.length === 2) {
+    if (nums[1] >= 60) return null;
+    return nums[0] * 60 + nums[1];
+  }
+  // hh:mm:ss
+  if (nums[1] >= 60 || nums[2] >= 60) return null;
+  return nums[0] * 3600 + nums[1] * 60 + nums[2];
+}
+
+function formatTime(sec) {
+  sec = Math.round(sec);
+  if (sec < 0) sec = 0;
+  var h = Math.floor(sec / 3600);
+  var m = Math.floor((sec % 3600) / 60);
+  var s = sec % 60;
+  var mm = String(m).padStart(2, "0");
+  var ss = String(s).padStart(2, "0");
+  if (h > 0) return h + ":" + mm + ":" + ss;
+  return mm + ":" + ss;
+}
+
+function clipSeconds(clip) { return clip.end - clip.start; }
+function isOver60(clip) { return clipSeconds(clip) > 60; }
+
+function escapeCsv(value) {
+  var v = String(value);
+  if (/[",\n]/.test(v)) return '"' + v.replace(/"/g, '""') + '"';
+  return v;
+}
+
+function buildPlainText(videoTitle, totalDurationSec, clips) {
+  var lines = [];
+  lines.push(videoTitle ? ("Video: " + videoTitle) : "Video: (untitled)");
+  if (totalDurationSec != null) lines.push("Total duration: " + formatTime(totalDurationSec));
+  lines.push("");
+  if (clips.length === 0) { lines.push("No clips."); return lines.join("\n"); }
+  clips.forEach(function (c, i) {
+    var warn = isOver60(c) ? " [OVER 60s]" : "";
+    lines.push((i + 1) + ". " + c.title + " — " + formatTime(c.start) + "–" + formatTime(c.end) +
+      " (" + clipSeconds(c) + "s)" + warn);
+  });
+  return lines.join("\n");
+}
+
+function buildCsv(clips) {
+  var lines = ["clip_number,title,start,end,duration_seconds,over_60s"];
+  clips.forEach(function (c, i) {
+    lines.push([i + 1, escapeCsv(c.title), formatTime(c.start), formatTime(c.end),
+      clipSeconds(c), isOver60(c) ? "yes" : "no"].join(","));
+  });
+  return lines.join("\n");
+}
+
+// ---- state ----
+var STORAGE_KEY = "shortsClipPlanner.v1";
+var state = { videoTitle: "", totalDurationSec: null, clips: [] };
+var editingIndex = -1;
+
+function save() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) { /* storage unavailable */ }
+}
+function load() {
+  try {
+    var raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    var data = JSON.parse(raw);
+    if (data && typeof data === "object") {
+      if (typeof data.videoTitle === "string") state.videoTitle = data.videoTitle;
+      if (typeof data.totalDurationSec === "number" || data.totalDurationSec === null) state.totalDurationSec = data.totalDurationSec;
+      if (Array.isArray(data.clips)) {
+        state.clips = data.clips.filter(function (c) {
+          return c && typeof c.title === "string" &&
+            typeof c.start === "number" && typeof c.end === "number" && c.end > c.start;
+        });
+      }
+    }
+  } catch (e) { /* corrupted storage: start empty */ }
+}
+
+// ---- rendering ----
+var $ = function (id) { return document.getElementById(id); };
+
+function setMsg(id, text, kind) {
+  var el = $(id);
+  el.textContent = text || "";
+  el.className = "msg" + (kind ? " " + kind : "");
+}
+
+function render() {
+  // video fields (only fill from state on load, not on every render, to avoid clobbering typing)
+  var list = $("clipList");
+  list.innerHTML = "";
+  var totalClipSec = 0;
+  state.clips.forEach(function (c, i) {
+    totalClipSec += clipSeconds(c);
+    var li = document.createElement("li");
+    var head = document.createElement("div");
+    head.className = "clip-head";
+    var titleSpan = document.createElement("span");
+    titleSpan.textContent = (i + 1) + ". " + c.title;
+    if (isOver60(c)) {
+      var badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = "OVER 60s";
+      titleSpan.appendChild(badge);
+    }
+    var timeSpan = document.createElement("span");
+    timeSpan.textContent = formatTime(c.start) + "–" + formatTime(c.end) + " (" + clipSeconds(c) + "s)";
+    head.appendChild(titleSpan);
+    head.appendChild(timeSpan);
+    li.appendChild(head);
+
+    var actions = document.createElement("div");
+    actions.className = "clip-actions";
+    var up = document.createElement("button"); up.type = "button"; up.textContent = "↑ Move up"; up.disabled = (i === 0);
+    up.addEventListener("click", function () { moveClip(i, -1); });
+    var down = document.createElement("button"); down.type = "button"; down.textContent = "↓ Move down"; down.disabled = (i === state.clips.length - 1);
+    down.addEventListener("click", function () { moveClip(i, 1); });
+    var edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary"; edit.textContent = "Edit";
+    edit.addEventListener("click", function () { startEdit(i); });
+    var del = document.createElement("button"); del.type = "button"; del.className = "danger"; del.textContent = "Delete";
+    del.addEventListener("click", function () { deleteClip(i); });
+    actions.appendChild(up); actions.appendChild(down); actions.appendChild(edit); actions.appendChild(del);
+    li.appendChild(actions);
+    list.appendChild(li);
+  });
+  $("summary").textContent = state.clips.length === 0
+    ? "No clips yet."
+    : state.clips.length + (state.clips.length === 1 ? " clip" : " clips") +
+      " — total clip time " + formatTime(totalClipSec) + " (" + totalClipSec + "s).";
+  $("exportOut").value = buildPlainText(state.videoTitle, state.totalDurationSec, state.clips);
+  $("addClipBtn").textContent = editingIndex >= 0 ? "Save clip" : "Add clip";
+  $("cancelEditBtn").hidden = editingIndex < 0;
+}
+
+function moveClip(i, dir) {
+  var j = i + dir;
+  if (j < 0 || j >= state.clips.length) return;
+  var tmp = state.clips[i]; state.clips[i] = state.clips[j]; state.clips[j] = tmp;
+  save(); render();
+}
+function deleteClip(i) {
+  state.clips.splice(i, 1);
+  if (editingIndex === i) { editingIndex = -1; clearClipForm(); }
+  else if (editingIndex > i) { editingIndex -= 1; }
+  save(); render();
+}
+function startEdit(i) {
+  var c = state.clips[i];
+  editingIndex = i;
+  $("clipTitle").value = c.title;
+  $("clipStart").value = formatTime(c.start);
+  $("clipEnd").value = formatTime(c.end);
+  setMsg("clipMsg", "Editing clip " + (i + 1) + ". Change the fields and press Save clip.", "");
+  $("clipTitle").focus();
+  render();
+}
+function clearClipForm() {
+  $("clipTitle").value = ""; $("clipStart").value = ""; $("clipEnd").value = "";
+}
+
+// ---- events ----
+$("videoTitle").addEventListener("input", function () {
+  state.videoTitle = $("videoTitle").value; save(); render();
+});
+$("videoDuration").addEventListener("change", function () {
+  var v = $("videoDuration").value.trim();
+  if (v === "") { state.totalDurationSec = null; setMsg("videoMsg", "", ""); save(); render(); return; }
+  var sec = parseTime(v);
+  if (sec === null) { setMsg("videoMsg", "Enter the duration as mm:ss, e.g. 24:30.", "error"); return; }
+  state.totalDurationSec = sec;
+  $("videoDuration").value = formatTime(sec);
+  setMsg("videoMsg", "Saved: total duration " + formatTime(sec) + ".", "ok");
+  save(); render();
+});
+
+$("addClipBtn").addEventListener("click", function () {
+  var title = $("clipTitle").value.trim();
+  var start = parseTime($("clipStart").value);
+  var end = parseTime($("clipEnd").value);
+  if (!title) { setMsg("clipMsg", "Give the clip a title.", "error"); return; }
+  if (start === null) { setMsg("clipMsg", "Enter a start time as mm:ss, e.g. 03:12.", "error"); return; }
+  if (end === null) { setMsg("clipMsg", "Enter an end time as mm:ss, e.g. 03:58.", "error"); return; }
+  if (end <= start) { setMsg("clipMsg", "End time must be after the start time.", "error"); return; }
+  if (state.totalDurationSec != null && end > state.totalDurationSec) {
+    setMsg("clipMsg", "End time is after the video's total duration (" + formatTime(state.totalDurationSec) + ").", "error"); return;
+  }
+  var clip = { title: title, start: start, end: end };
+  if (editingIndex >= 0) {
+    state.clips[editingIndex] = clip;
+    setMsg("clipMsg", "Clip updated." + (isOver60(clip) ? " Warning: this clip is over 60 seconds." : ""), isOver60(clip) ? "warn" : "ok");
+    editingIndex = -1;
+  } else {
+    state.clips.push(clip);
+    setMsg("clipMsg", "Clip added." + (isOver60(clip) ? " Warning: this clip is over 60 seconds." : ""), isOver60(clip) ? "warn" : "ok");
+  }
+  clearClipForm();
+  save(); render();
+});
+$("cancelEditBtn").addEventListener("click", function () {
+  editingIndex = -1; clearClipForm(); setMsg("clipMsg", "", ""); render();
+});
+$("clearBtn").addEventListener("click", function () {
+  if (state.clips.length === 0) return;
+  if (!window.confirm("Delete all clips?")) return;
+  state.clips = []; editingIndex = -1; clearClipForm();
+  save(); render(); setMsg("clipMsg", "All clips cleared.", "");
+});
+
+function copyText(text, okMsg) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function () { setMsg("exportMsg", okMsg, "ok"); },
+      function () { fallbackCopy(text, okMsg); });
+  } else { fallbackCopy(text, okMsg); }
+}
+function fallbackCopy(text, okMsg) {
+  var ta = document.createElement("textarea");
+  ta.value = text; document.body.appendChild(ta); ta.select();
+  try { document.execCommand("copy"); setMsg("exportMsg", okMsg, "ok"); }
+  catch (e) { setMsg("exportMsg", "Copy failed — select the preview text manually.", "error"); }
+  document.body.removeChild(ta);
+}
+$("copyTextBtn").addEventListener("click", function () {
+  copyText(buildPlainText(state.videoTitle, state.totalDurationSec, state.clips), "Plain-text clip list copied.");
+});
+$("copyCsvBtn").addEventListener("click", function () {
+  copyText(buildCsv(state.clips), "CSV copied.");
+});
+$("downloadCsvBtn").addEventListener("click", function () {
+  var blob = new Blob([buildCsv(state.clips)], { type: "text/csv;charset=utf-8" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "shorts-clips.csv";
+  document.body.appendChild(a); a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); document.body.removeChild(a); }, 100);
+  setMsg("exportMsg", "CSV downloaded as shorts-clips.csv.", "ok");
+});
+
+// ---- init ----
+load();
+$("videoTitle").value = state.videoTitle;
+if (state.totalDurationSec != null) $("videoDuration").value = formatTime(state.totalDurationSec);
+render();
+</script>
+</body>
+</html>
